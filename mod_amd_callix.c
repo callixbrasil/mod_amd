@@ -3,10 +3,10 @@
 #define AMD_PARAMS (2)
 #define AMD_SYNTAX "<uuid> <command>"
 
-SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_amd_shutdown);
-SWITCH_MODULE_LOAD_FUNCTION(mod_amd_load);
-SWITCH_MODULE_DEFINITION(mod_amd, mod_amd_load, mod_amd_shutdown, NULL);
-SWITCH_STANDARD_APP(amd_start_function);
+SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_amd_callix_shutdown);
+SWITCH_MODULE_LOAD_FUNCTION(mod_amd_callix_load);
+SWITCH_MODULE_DEFINITION(mod_amd_callix, mod_amd_callix_load, mod_amd_callix_shutdown, NULL);
+SWITCH_STANDARD_APP(amd_callix_start_function);
 
 static struct {
 	uint32_t initial_silence;
@@ -100,14 +100,14 @@ static switch_status_t do_config(switch_bool_t reload)
 {
 	memset(&globals, 0, sizeof(globals));
 
-	if (switch_xml_config_parse_module_settings("amd.conf", reload, instructions) != SWITCH_STATUS_SUCCESS) {
+	if (switch_xml_config_parse_module_settings("amd_callix_default.conf", reload, instructions) != SWITCH_STATUS_SUCCESS) {
 		return SWITCH_STATUS_FALSE;
 	}
 
 	return SWITCH_STATUS_SUCCESS;
 }
 
-SWITCH_MODULE_LOAD_FUNCTION(mod_amd_load)
+SWITCH_MODULE_LOAD_FUNCTION(mod_amd_callix_load)
 {
 	switch_application_interface_t *app_interface;
 
@@ -117,17 +117,17 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_amd_load)
 
 	SWITCH_ADD_APP(
 		app_interface,
-		"amd",
-		"Voice activity detection (blocking)",
-		"Asterisk's AMD (Blocking)",
-		amd_start_function,
+		"amd_callix",
+		"Voice activity detection (blocking) for Callix",
+		"Asterisk's AMD (Blocking) for Callix",
+		amd_callix_start_function,
 		NULL,
 		SAF_NONE);
 
 	return SWITCH_STATUS_SUCCESS;
 }
 
-SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_amd_shutdown)
+SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_amd_callix_shutdown)
 {
 	switch_xml_config_cleanup(instructions);
 
@@ -156,9 +156,20 @@ typedef struct {
 
 	uint32_t in_initial_silence:1;
 	uint32_t in_greeting:1;
+
+  uint32_t initial_silence;
+	uint32_t greeting;
+	uint32_t after_greeting_silence;
+	uint32_t total_analysis_time;
+	uint32_t minimum_word_length;
+	uint32_t between_words_silence;
+	uint32_t maximum_number_of_words;
+	uint32_t silence_threshold;
+	uint32_t maximum_word_length;
+
 } amd_vad_t;
 
-static amd_frame_classifier classify_frame(const switch_frame_t *f, const switch_codec_implementation_t *codec)
+static amd_frame_classifier classify_frame(amd_vad_t *vad, const switch_frame_t *f, const switch_codec_implementation_t *codec)
 {
 	int16_t *audio = f->data;
 	uint32_t score, count, j;
@@ -174,7 +185,7 @@ static amd_frame_classifier classify_frame(const switch_frame_t *f, const switch
 
 	score = (uint32_t) (energy / (f->samples / divisor));
 
-	if (score >= globals.silence_threshold) {
+	if (score >= vad->silence_threshold) {
 		return VOICED;
 	}
 
@@ -185,38 +196,38 @@ static switch_bool_t amd_handle_silence_frame(amd_vad_t *vad, const switch_frame
 {
 	vad->silence_duration += vad->frame_ms;
 
-	if (vad->silence_duration >= globals.between_words_silence) {
+	if (vad->silence_duration >= vad->between_words_silence) {
 		if (vad->state != VAD_STATE_IN_SILENCE) {
 			switch_log_printf(
 				SWITCH_CHANNEL_SESSION_LOG(vad->session),
 				SWITCH_LOG_DEBUG,
-				"AMD: Changed state to VAD_STATE_IN_SILENCE\n");
+				"AMD Callix: Changed state to VAD_STATE_IN_SILENCE\n");
 		}
 
 		vad->state = VAD_STATE_IN_SILENCE;
 		vad->voice_duration = 0;
 	}
 
-	if (vad->in_initial_silence && vad->silence_duration >= globals.initial_silence) {
+	if (vad->in_initial_silence && vad->silence_duration >= vad->initial_silence) {
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(vad->session),
 			SWITCH_LOG_DEBUG,
-			"AMD: MACHINE (silence_duration: %d, initial_silence: %d)\n",
+			"AMD Callix: MACHINE (silence_duration: %d, initial_silence: %d)\n",
 			vad->silence_duration,
-			globals.initial_silence);
+			vad->initial_silence);
 
 		switch_channel_set_variable(vad->channel, "amd_result", "MACHINE");
 		switch_channel_set_variable(vad->channel, "amd_cause", "INITIALSILENCE");
 		return SWITCH_TRUE;
 	}
 
-	if (vad->silence_duration >= globals.after_greeting_silence && vad->in_greeting) {
+	if (vad->silence_duration >= vad->after_greeting_silence && vad->in_greeting) {
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(vad->session),
 			SWITCH_LOG_DEBUG,
-			"AMD: HUMAN (silence_duration: %d, after_greeting_silence: %d)\n",
+			"AMD Callix: HUMAN (silence_duration: %d, after_greeting_silence: %d)\n",
 			vad->silence_duration,
-			globals.after_greeting_silence);
+			vad->after_greeting_silence);
 
 		switch_channel_set_variable(vad->channel, "amd_result", "HUMAN");
 		switch_channel_set_variable(vad->channel, "amd_cause", "HUMAN");
@@ -230,75 +241,75 @@ static switch_bool_t amd_handle_voiced_frame(amd_vad_t *vad, const switch_frame_
 {
 	vad->voice_duration += vad->frame_ms;
 
-	if (vad->voice_duration >= globals.minimum_word_length && vad->state == VAD_STATE_IN_SILENCE) {
+	if (vad->voice_duration >= vad->minimum_word_length && vad->state == VAD_STATE_IN_SILENCE) {
 		vad->words++;
 
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(vad->session),
 			SWITCH_LOG_DEBUG,
-			"AMD: Word detected (words: %d)\n",
+			"AMD Callix: Word detected (words: %d)\n",
 			vad->words);
 
 		vad->state = VAD_STATE_IN_WORD;
 	}
 
-	if (vad->voice_duration >= globals.maximum_word_length) {
+	if (vad->voice_duration >= vad->maximum_word_length) {
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(vad->session),
 			SWITCH_LOG_DEBUG,
-			"AMD: MACHINE (voice_duration: %d, maximum_word_length: %d)\n",
+			"AMD Callix: MACHINE (voice_duration: %d, maximum_word_length: %d)\n",
 			vad->voice_duration,
-			globals.maximum_word_length);
+			vad->maximum_word_length);
 
 		switch_channel_set_variable(vad->channel, "amd_result", "MACHINE");
 		switch_channel_set_variable(vad->channel, "amd_cause", "MAXWORDLENGTH");
 		return SWITCH_TRUE;
 	}
 
-	if (vad->words >= globals.maximum_number_of_words) {
+	if (vad->words >= vad->maximum_number_of_words) {
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(vad->session),
 			SWITCH_LOG_DEBUG,
-			"AMD: MACHINE (words: %d, maximum_number_of_words: %d)\n",
+			"AMD Callix: MACHINE (words: %d, maximum_number_of_words: %d)\n",
 			vad->words,
-			globals.maximum_number_of_words);
+			vad->maximum_number_of_words);
 
 		switch_channel_set_variable(vad->channel, "amd_result", "MACHINE");
 		switch_channel_set_variable(vad->channel, "amd_cause", "MAXWORDS");
 		return SWITCH_TRUE;
 	}
 
-	if (vad->in_greeting && vad->voice_duration >= globals.greeting) {
+	if (vad->in_greeting && vad->voice_duration >= vad->greeting) {
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(vad->session),
 			SWITCH_LOG_DEBUG,
-			"AMD: MACHINE (voice_duration: %d, greeting: %d)\n",
+			"AMD Callix: MACHINE (voice_duration: %d, greeting: %d)\n",
 			vad->voice_duration,
-			globals.greeting);
+			vad->greeting);
 
 		switch_channel_set_variable(vad->channel, "amd_result", "MACHINE");
 		switch_channel_set_variable(vad->channel, "amd_cause", "LONGGREETING");
 		return SWITCH_TRUE;
 	}
 
-	if (vad->voice_duration >= globals.minimum_word_length) {
+	if (vad->voice_duration >= vad->minimum_word_length) {
 		if (vad->silence_duration) {
 			switch_log_printf(
 				SWITCH_CHANNEL_SESSION_LOG(vad->session),
 				SWITCH_LOG_DEBUG,
-				"AMD: Detected Talk, previous silence duration: %dms\n",
+				"AMD Callix: Detected Talk, previous silence duration: %dms\n",
 				vad->silence_duration);
 		}
 
 		vad->silence_duration = 0;
 	}
 
-	if (vad->voice_duration >= globals.minimum_word_length && !vad->in_greeting) {
+	if (vad->voice_duration >= vad->minimum_word_length && !vad->in_greeting) {
 		if (vad->silence_duration) {
 			switch_log_printf(
 				SWITCH_CHANNEL_SESSION_LOG(vad->session),
 				SWITCH_LOG_DEBUG,
-				"AMD: Before Greeting Time (silence_duration: %d, voice_duration: %d)\n",
+				"AMD Callix: Before Greeting Time (silence_duration: %d, voice_duration: %d)\n",
 				vad->silence_duration,
 				vad->voice_duration);
 		}
@@ -310,7 +321,9 @@ static switch_bool_t amd_handle_voiced_frame(amd_vad_t *vad, const switch_frame_
 	return SWITCH_FALSE;
 }
 
-SWITCH_STANDARD_APP(amd_start_function)
+
+
+SWITCH_STANDARD_APP(amd_callix_start_function)
 {
 	switch_channel_t *channel = switch_core_session_get_channel(session);
 	switch_codec_t raw_codec = { 0 };
@@ -320,7 +333,7 @@ SWITCH_STANDARD_APP(amd_start_function)
 	uint32_t timeout_ms = globals.total_analysis_time;
 	int32_t sample_count_limit;
 	switch_bool_t complete = SWITCH_FALSE;
-
+  const char *val;  
 	amd_vad_t vad = { 0 };
 
 	if (!session) {
@@ -336,6 +349,67 @@ SWITCH_STANDARD_APP(amd_start_function)
 	vad.in_initial_silence = 1;
 	vad.in_greeting = 0;
 	vad.words = 0;
+
+  vad.initial_silence = globals.initial_silence;
+  if ((val = switch_channel_get_variable(channel, "amd_config_initial_silence"))) {
+    vad.initial_silence = atoi(val);
+	}
+
+  vad.greeting = globals.greeting;
+  if ((val = switch_channel_get_variable(channel, "amd_config_greeting"))) {
+    vad.greeting = atoi(val);
+	}
+    
+  vad.after_greeting_silence = globals.after_greeting_silence;
+  if ((val = switch_channel_get_variable(channel, "amd_config_after_greeting_silence"))) {
+    vad.after_greeting_silence = atoi(val);
+	}
+
+  vad.total_analysis_time = globals.total_analysis_time;
+  if ((val = switch_channel_get_variable(channel, "amd_config_total_analysis_time"))) {
+    vad.total_analysis_time = atoi(val);
+	}
+
+  vad.minimum_word_length = globals.minimum_word_length;
+  if ((val = switch_channel_get_variable(channel, "amd_config_minimum_word_length"))) {
+    vad.minimum_word_length = atoi(val);
+	}
+
+  vad.maximum_word_length = globals.maximum_word_length;
+  if ((val = switch_channel_get_variable(channel, "amd_config_maximum_word_length"))) {
+    vad.maximum_word_length = atoi(val);
+	}
+
+  vad.maximum_number_of_words = globals.maximum_number_of_words;
+  if ((val = switch_channel_get_variable(channel, "amd_config_maximum_number_of_words"))) {
+    vad.maximum_number_of_words = atoi(val);
+	}
+
+  vad.silence_threshold = globals.silence_threshold;
+  if ((val = switch_channel_get_variable(channel, "amd_config_silence_threshold"))) {
+    vad.silence_threshold = atoi(val);
+	}
+
+  vad.maximum_word_length = globals.maximum_word_length;
+  if ((val = switch_channel_get_variable(channel, "amd_config_maximum_word_length"))) {
+    vad.maximum_word_length = atoi(val);
+	}
+
+  switch_log_printf(
+    SWITCH_CHANNEL_SESSION_LOG(session),
+    SWITCH_LOG_DEBUG,
+    "AMD Callix: VAD InitialSilence: %d, Greeting: %d, AfterGrretinSilence: %d, TotalAnalysisTime: %d, "
+    "MinimumWordLength: %d, MaximumWordLength: %d, MaximumNumberOfWords: %d, SilenceThreshold: %d, MaximumWordLength: %d\n", 
+      vad.initial_silence,
+      vad.greeting,
+      vad.after_greeting_silence,
+      vad.total_analysis_time,
+      vad.minimum_word_length,
+      vad.maximum_word_length,
+      vad.maximum_number_of_words,
+      vad.silence_threshold,
+      vad.maximum_word_length          
+  );
 
 	switch_core_session_get_read_impl(session, &read_impl);
 
@@ -364,7 +438,7 @@ SWITCH_STANDARD_APP(amd_start_function)
 		switch_log_printf(
 			SWITCH_CHANNEL_SESSION_LOG(session),
 			SWITCH_LOG_ERROR,
-			"Unable to initialize L16 (raw) codec.\n");
+			"AMD Callix - Unable to initialize L16 (raw) codec.\n");
 		return;
 	}
 
@@ -386,7 +460,7 @@ SWITCH_STANDARD_APP(amd_start_function)
 		if (sample_count_limit) {
 			sample_count_limit -= raw_codec.implementation->samples_per_packet;
 			if (sample_count_limit <= 0) {
-				switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_DEBUG, "AMD: Timeout\n");
+				switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_DEBUG, "AMD Callix: Timeout\n");
 
 				switch_channel_set_variable(channel, "amd_result", "NOTSURE");
 				switch_channel_set_variable(channel, "amd_cause", "TOOLONG");
@@ -394,12 +468,12 @@ SWITCH_STANDARD_APP(amd_start_function)
 			}
 		}
 
-		switch (classify_frame(read_frame, &read_impl)) {
+		switch (classify_frame(&vad, read_frame, &read_impl)) {
 		case SILENCE:
 			switch_log_printf(
 				SWITCH_CHANNEL_SESSION_LOG(session),
 				SWITCH_LOG_DEBUG,
-				"AMD: Silence\n");
+				"AMD Callix: Silence\n");
 
 			if (amd_handle_silence_frame(&vad, read_frame)) {
 				complete = SWITCH_TRUE;
@@ -410,7 +484,7 @@ SWITCH_STANDARD_APP(amd_start_function)
 			switch_log_printf(
 				SWITCH_CHANNEL_SESSION_LOG(session),
 				SWITCH_LOG_DEBUG,
-				"AMD: Voiced\n");
+				"AMD Callix: Voiced\n");
 
 			if (amd_handle_voiced_frame(&vad, read_frame)) {
 				complete = SWITCH_TRUE;

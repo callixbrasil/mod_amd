@@ -1,5 +1,5 @@
-MODNAME = mod_amd.so
-MODOBJ = mod_amd.o
+MODNAME = mod_amd_callix.so
+MODOBJ = mod_amd_callix.o
 MODCFLAGS = -Wall -Werror
 # MODLDFLAGS = -lssl
 
@@ -22,5 +22,5 @@ clean:
 
 .PHONY: install
 install: $(MODNAME)
-	install -d $(DESTDIR)/usr/lib/freeswitch/mod
-	install $(MODNAME) $(DESTDIR)/usr/lib/freeswitch/mod
+	install -d $(DESTDIR)/usr/local/freeswitch/mod
+	install $(MODNAME) $(DESTDIR)/usr/local/freeswitch/mod
