@@ -380,9 +380,9 @@ SWITCH_STANDARD_APP(amd_callix_start_function)
     vad.maximum_word_length = atoi(val);
 	}
 
-  vad.maximum_number_of_words = globals.maximum_number_of_words;
-  if ((val = switch_channel_get_variable(channel, "amd_config_maximum_number_of_words"))) {
-    vad.maximum_number_of_words = atoi(val);
+  vad.between_words_silence = globals.between_words_silence;
+  if ((val = switch_channel_get_variable(channel, "amd_config_between_words_silence"))) {
+    vad.between_words_silence = atoi(val);
 	}
 
   vad.silence_threshold = globals.silence_threshold;
@@ -395,7 +395,7 @@ SWITCH_STANDARD_APP(amd_callix_start_function)
     SWITCH_CHANNEL_SESSION_LOG(session),
     SWITCH_LOG_DEBUG,
     "AMD Callix: VAD InitialSilence: %d, Greeting: %d, AfterGrretinSilence: %d, TotalAnalysisTime: %d, "
-    "MinimumWordLength: %d, MaximumWordLength: %d, MaximumNumberOfWords: %d, SilenceThreshold: %d, MaximumWordLength: %d\n", 
+    "MinimumWordLength: %d, MaximumWordLength: %d, MaximumNumberOfWords: %d, SilenceThreshold: %d, MaximumWordLength: %d, BetweenWordsSilence: %d\n", 
       vad.initial_silence,
       vad.greeting,
       vad.after_greeting_silence,
@@ -404,7 +404,8 @@ SWITCH_STANDARD_APP(amd_callix_start_function)
       vad.maximum_word_length,
       vad.maximum_number_of_words,
       vad.silence_threshold,
-      vad.maximum_word_length          
+      vad.maximum_word_length,
+      vad.between_words_silence          
   );
 
 	switch_core_session_get_read_impl(session, &read_impl);
