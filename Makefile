@@ -1,6 +1,6 @@
 MODNAME = mod_amd.so
 MODOBJ = mod_amd.o
-MODCFLAGS = -Wall -Werror
+MODCFLAGS = -Wall
 # MODLDFLAGS = -lssl
 
 CC = gcc
