@@ -390,6 +390,10 @@ SWITCH_STANDARD_APP(amd_callix_start_function)
     vad.silence_threshold = atoi(val);
 	}
 
+  vad.maximum_number_of_words = globals.maximum_number_of_words;
+  if ((val = switch_channel_get_variable(channel, "amd_config_maximum_number_of_words"))) {
+    vad.maximum_number_of_words = atoi(val);
+	}
 
   switch_log_printf(
     SWITCH_CHANNEL_SESSION_LOG(session),
